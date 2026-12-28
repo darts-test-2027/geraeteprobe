@@ -1,0 +1,18 @@
+# Geräteprobe
+
+Eigenständige Testseite. Sie zeigt, was iPhone und iPad beim Speichern, Teilen und Öffnen von Dateien und beim Wachhalten des
+Bildschirms wirklich erlauben.
+
+- Nur erfundene Testdaten, kein Code der Darts-App, keine fremden Bibliotheken, keine Übertragung an einen Server.
+- Daten liegen nur im Browser: Datenbank `geraeteprobe-db`, `localStorage`-Schlüssel mit dem Anfang `geraeteprobe.`.
+- Kein Service Worker: Zum Öffnen braucht die Seite Internet.
+
+| Datei | Zweck |
+| --- | --- |
+| `index.html` | Aufbau der Seite |
+| `style.css` | Aussehen |
+| `probe.js` | die 15 Prüfungen und der Ergebnistext |
+| `manifest.webmanifest` | macht die Seite als App installierbar |
+| `icon-180.png`, `icon-512.png` | Symbole |
+
+Veröffentlicht wird über GitHub Pages aus dem Zweig `main`, Ordner `/ (root)`.

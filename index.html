@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="color-scheme" content="light dark">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Geräteprobe">
+  <title>Geräteprobe</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="icon" href="icon-180.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Geräteprobe</h1>
+    <p id="umgebung"></p>
+  </header>
+  <main>
+    <section class="karte" aria-label="Gerät">
+      <h2>Zuerst: Gerät wählen</h2>
+      <div class="reihe">
+        <label>Gerät
+          <select id="geraet">
+            <option value="">bitte wählen</option>
+            <option>iPhone</option>
+            <option>iPad</option>
+            <option value="PC">PC (nur zum Ausprobieren)</option>
+          </select>
+        </label>
+        <label>Version
+          <input id="version" autocomplete="off" placeholder="z. B. 18.2.1">
+        </label>
+      </div>
+      <p class="leise">Die Seite braucht zum Öffnen Internet. Alle Daten sind erfunden und bleiben auf diesem Gerät, bis du sie selbst teilst oder kopierst.</p>
+      <p id="stoerung" class="warnung" hidden></p>
+    </section>
+    <div id="pruefungen"></div>
+    <section class="karte" aria-label="Alle Ergebnisse">
+      <h2>Alle Ergebnisse</h2>
+      <p>Safari und die App vom Home-Bildschirm speichern getrennt. Kopiere die Ergebnisse deshalb in beiden einmal.</p>
+      <button id="alles-kopieren" class="haupt" type="button">Alle Ergebnisse kopieren</button>
+      <p id="kopiert" role="status"></p>
+      <textarea id="kopiertext" readonly hidden rows="10" aria-label="Ergebnistext"></textarea>
+      <button id="loeschen" class="gefahr" type="button">Testdaten und Ergebnisse hier löschen</button>
+      <p class="leise">Löscht nur die Daten dieser Testseite, nichts von der Darts-App.</p>
+    </section>
+  </main>
+  <noscript>Die Testseite braucht JavaScript.</noscript>
+  <script src="probe.js"></script>
+</body>
+</html>
