@@ -2,12 +2,14 @@
  * Geräteprobe: eigenständige Testseite, kein Code der Darts-App, nur erfundene Daten.
  *
  * Aufbau: 1 Zustand, 2 Datenbank, 3 Testdateien, 4 Aufzeichnung (Bildschirm), 5 Prüfungen, 6 Ergebnistext, 7 Start.
- * Ergebnisse stehen im localStorage (Schlüssel "geraeteprobe.*"), Testdaten in der Datenbank "geraeteprobe-db".
+ * Ergebnisse stehen im localStorage (Schlüssel "geraeteprobe.*"), Testdaten in der Datenbank "geraeteprobe-db",
+ * die großen Datenmengen der Prüfungen 16 und 17 getrennt davon in "geraeteprobe-menge".
  */
 'use strict';
 
-const FASSUNG = '1';
+const FASSUNG = '2';
 const DB_NAME = 'geraeteprobe-db';
+const MENGE_DB = 'geraeteprobe-menge';
 const PREFIX = 'geraeteprobe.';
 const SEITE = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`; // neu bei jedem Laden
 const ALS_APP = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
@@ -115,7 +117,7 @@ function oeffne() {
 }
 
 /** Eine Transaktion. Fertig ist sie erst, wenn der Browser "complete" meldet. */
-function transaktion(db, tabellen, modus, arbeit, streng = false) {
+function transaktion(db, tabellen, modus, arbeit, streng = false, sekunden = 8) {
   return mitGrenze(
     new Promise((ja, nein) => {
       const tx = db.transaction(tabellen, modus, streng ? { durability: 'strict' } : undefined);
@@ -124,7 +126,7 @@ function transaktion(db, tabellen, modus, arbeit, streng = false) {
       tx.onabort = () => nein(tx.error ?? new Error('Transaktion abgebrochen'));
       ergebnis = arbeit(tx);
     }),
-    8,
+    sekunden,
     'Transaktion',
   );
 }
@@ -140,7 +142,7 @@ const summeDerDarts = (liste) => pruefsumme(liste.map((d) => `${d.id}|${d.feld}|
 
 /* ---------- 3 Testdateien ---------- */
 
-const ANZAHL = { klein: 100, gross: 30000 };
+const ANZAHL = { klein: 100, gross: 30000, sehrgross: 90000 };
 const ZEICHEN = 'ÄÖÜ äöü ß € 🎯';
 
 /** Erfundene Darts, auf jedem Gerät dieselben. So lässt sich der Inhalt ohne Vergleichsdatei prüfen. */
@@ -154,13 +156,14 @@ function erfundeneDarts(art) {
   return `[${teile.join(',')}]`;
 }
 
-async function baueDatei(art, alsText = false) {
+/** quelle liefert die Darts als JSON-Text, ohne Angabe werden sie frisch erzeugt. */
+async function baueDatei(art, alsText = false, quelle = null) {
   S.export += 1;
   sichern();
-  const darts = erfundeneDarts(art);
+  const darts = quelle ? await quelle() : erfundeneDarts(art);
   const kopf = JSON.stringify({ format: 'geraeteprobe', fassung: FASSUNG, geraet: S.geraet, art, exportNr: S.export, erstellt: new Date().toISOString(), anzahl: ANZAHL[art], pruefsumme: await pruefsumme(darts) });
   const inhalt = `${kopf.slice(0, -1)},"darts":${darts}}`;
-  const name = `geraeteprobe-${S.geraet.toLowerCase()}-${art === 'gross' ? 'gross' : 'klein'}.${alsText ? 'txt' : 'json'}`;
+  const name = `geraeteprobe-${S.geraet.toLowerCase()}-${art}.${alsText ? 'txt' : 'json'}`;
   const datei = new File([inhalt], name, { type: alsText ? 'text/plain' : 'application/json' });
   datei.exportNr = S.export;
   return datei;
@@ -339,17 +342,17 @@ function dateitaste(nr, text, filter, fertig, klasse = '') {
 const NUR_JSON = '.json,application/json';
 
 /** Zwei Tasten: erst vorbereiten, dann teilen. Das Teilen muss direkt auf den Fingertipp folgen. */
-function exporttasten(nr, art, { alsText = false, danach = () => {} } = {}) {
+function exporttasten(nr, art, { alsText = false, danach = () => {}, quelle = null } = {}) {
   let datei = null;
   const teilen = el('button', { type: 'button', textContent: `2. Datei teilen${alsText ? ' (.txt)' : ''}`, className: 'haupt', disabled: true });
-  const vorbereiten = taste(nr, `1. ${art === 'gross' ? 'Große Datei' : 'Datei'} vorbereiten${alsText ? ' (.txt)' : ''}`, async () => {
+  const vorbereiten = taste(nr, `1. ${art === 'klein' ? 'Datei' : 'Große Datei'} vorbereiten${alsText ? ' (.txt)' : ''}`, async () => {
     if (!S.geraet) return void alert('Bitte zuerst oben das Gerät wählen.');
     datei = null;
     teilen.disabled = true;
     merke('arbeit', { nr, was: 'Vorbereiten der Datei' });
     const start = jetzt();
     try {
-      datei = await baueDatei(art, alsText);
+      datei = await baueDatei(art, alsText, quelle);
     } finally {
       merke('arbeit', null);
     }
@@ -551,6 +554,117 @@ async function pruefeSchnittstellen() {
   auto(1, datenbank === 'ja' && window.isSecureContext && navigator.locks && navigator.canShare ? 'ok' : 'auffaellig', zeilen);
 }
 
+// Prüfungen 16 und 17: große Datenmengen in eigener Datenbank schreiben, lesen, teilen und wieder öffnen
+const MENGE_GRENZE = 180; // Sekunden je Schritt
+
+function oeffneMenge() {
+  return mitGrenze(new Promise((ja, nein) => {
+    const anfrage = indexedDB.open(MENGE_DB, 1);
+    anfrage.onupgradeneeded = () => anfrage.result.createObjectStore('darts', { keyPath: 'id' }).createIndex('spiel', 'spiel');
+    anfrage.onsuccess = () => {
+      const db = anfrage.result;
+      db.onversionchange = () => db.close();
+      ja(db);
+    };
+    anfrage.onerror = () => nein(anfrage.error);
+  }), 8, 'Datenbank für große Mengen öffnen');
+}
+function loescheDatenbank(name) {
+  return mitGrenze(new Promise((ja, nein) => {
+    const a = indexedDB.deleteDatabase(name);
+    a.onsuccess = () => ja();
+    a.onerror = () => nein(a.error);
+  }), 60, 'Löschen');
+}
+async function mitMenge(modus, arbeit) {
+  const db = await oeffneMenge();
+  try {
+    return await transaktion(db, ['darts'], modus, (tx) => arbeit(tx.objectStore('darts')), false, MENGE_GRENZE);
+  } finally {
+    db.close();
+  }
+}
+/** Darts aus der Datenbank als derselbe Text, den erfundeneDarts() liefert. */
+function alsText(darts) {
+  return JSON.stringify(darts.sort((a, b) => a.nr - b.nr).map(({ spiel, ...rest }) => rest));
+}
+async function mengeAlsText(art) {
+  const darts = await mitMenge('readonly', (t) => t.getAll());
+  if (darts.length !== ANZAHL[art]) throw new Error(`In der Datenbank stehen ${darts.length} statt ${ANZAHL[art]} Darts. Bitte zuerst „Schreiben und lesen“ antippen`);
+  return alsText(darts);
+}
+/** Belegter Speicher laut Gerät, gerundet und nicht auf jedem Gerät sofort aktuell. */
+async function belegt() {
+  const platz = await navigator.storage?.estimate?.().catch(() => null);
+  return platz?.usage ?? null;
+}
+
+/** Fasst Datenbank, Teilen und Öffnen zusammen. Bestanden erst, wenn Datenbank und geöffnete Datei stimmen. */
+function mengeStand(nr, teil, gut, zeilen) {
+  const t = T(nr);
+  t.schritte = { ...(teil === 'datenbank' ? {} : t.schritte), [teil]: { gut, zeilen } };
+  const { datenbank, teilen, datei } = t.schritte;
+  const da = [datenbank, teilen, datei].filter(Boolean);
+  auto(nr, da.some((x) => !x.gut) ? 'auffaellig' : datenbank && datei ? 'ok' : 'offen', da.flatMap((x) => x.zeilen));
+}
+
+async function messeMenge(nr, art) {
+  const anzahl = ANZAHL[art];
+  const zeilen = [];
+  const schritt = async (was, arbeit) => {
+    merke('arbeit', { nr, was });
+    auto(nr, 'offen', [...zeilen, `${was} …`]);
+    await new Promise((weiter) => setTimeout(weiter, 50)); // damit die Anzeige vorher erscheint
+    const start = jetzt();
+    const ergebnis = await arbeit();
+    return [ergebnis, jetzt() - start];
+  };
+  const melde = (zeile) => { zeilen.push(zeile); log(nr, zeile); };
+  try {
+    await schritt('Alte Testdaten entfernen', () => loescheDatenbank(MENGE_DB));
+    const vorher = await belegt();
+    const [soll] = await schritt('Darts erfinden', () => erfundeneDarts(art));
+    const [, schreiben] = await schritt(`${anzahl} Darts schreiben`, async () => {
+      const darts = JSON.parse(soll);
+      // Eine einzige Transaktion wie später beim Import: ganz oder gar nicht. 60 Darts je erfundenem Spiel
+      await mitMenge('readwrite', (t) => { for (const d of darts) t.put({ ...d, spiel: `spiel-${Math.ceil(d.nr / 60)}` }); });
+    });
+    melde(`${anzahl} Darts in einer Transaktion geschrieben: ${ms(schreiben)}`);
+    const [darts, alle] = await schritt('Alle Darts lesen', () => mitMenge('readonly', (t) => t.getAll()));
+    melde(`Alle gelesen: ${darts.length} in ${ms(alle)}`);
+    const [spiel, eines] = await schritt('Ein Spiel lesen', () => mitMenge('readonly', (t) => t.index('spiel').getAll(`spiel-${Math.ceil(anzahl / 120)}`)));
+    melde(`Ein Spiel gelesen: ${spiel.length} Darts in ${ms(eines)}`);
+    const [gleich] = await schritt('Inhalt vergleichen', () => alsText(darts) === soll);
+    melde(gleich ? 'Inhalt in der Datenbank identisch' : 'INHALT IN DER DATENBANK WEICHT AB');
+    const nachher = await belegt();
+    melde(`Speicher laut Gerät: ${vorher === null || nachher === null ? 'keine Angabe' : `${mb(vorher)} vorher, ${mb(nachher)} nachher`}`);
+    mengeStand(nr, 'datenbank', gleich && spiel.length === 60, zeilen);
+  } catch (e) {
+    mengeStand(nr, 'datenbank', false, [...zeilen, fehlertext(e)]);
+    log(nr, `Fehler: ${fehlertext(e)}`);
+  } finally {
+    merke('arbeit', null);
+  }
+}
+
+function mengenPruefung(nr, art, groesse, extra) {
+  return {
+    nr, ...extra, titel: `${ANZAHL[art].toLocaleString('de-DE')} Darts`,
+    tun: ['„Schreiben und lesen“ antippen und warten, bis das Ergebnis unten steht. Die Seite reagiert dabei zeitweise nicht.', `Große Datei vorbereiten (etwa ${groesse} MB), dann teilen und in iCloud Drive sichern.`, 'Danach „Große Datei öffnen“ antippen und sie wieder auswählen.', 'Zum Schluss „Testdarts löschen“ antippen und die Datei in der Dateien-App löschen.'],
+    gut: 'Alles klappt ohne Absturz und der Inhalt ist in der Datenbank und in der Datei identisch.',
+    bau: () => [
+      taste(nr, 'Schreiben und lesen', () => messeMenge(nr, art), 'haupt'),
+      ...exporttasten(nr, art, { quelle: () => mengeAlsText(art), danach: (e) => mengeStand(nr, 'teilen', e !== 'fehler', [`Teilen: ${e}`]) }),
+      dateitaste(nr, 'Große Datei öffnen', NUR_JSON, (e) => mengeStand(nr, 'datei', e.gut && e.art === art, e.gut && e.art !== art ? ['Das war die Datei einer anderen Prüfung', ...e.zeilen] : e.zeilen)),
+      taste(nr, 'Testdarts löschen', async () => {
+        await loescheDatenbank(MENGE_DB);
+        const rest = await belegt();
+        log(nr, `Testdarts gelöscht${rest === null ? '' : `, Speicher laut Gerät jetzt ${mb(rest)}`}`);
+      }),
+    ],
+  };
+}
+
 const PRUEFUNGEN = [
   {
     nr: 1, teil: 'Speichern', titel: 'Schnittstellen',
@@ -701,6 +815,8 @@ const PRUEFUNGEN = [
     gut: 'Das Ergebnis passt zu Prüfung 14 in der App.',
     bau: () => [],
   },
+  mengenPruefung(16, 'gross', 20, { teil: 'Große Datenmengen' }),
+  mengenPruefung(17, 'sehrgross', 61),
 ];
 
 /* ---------- Karten zeichnen ---------- */
@@ -817,11 +933,7 @@ function verdrahteKopf() {
     if (!confirm('Alle Testdaten und Ergebnisse dieser Testseite hier löschen? Das lässt sich nicht rückgängig machen.')) return;
     try { (await verbindung)?.close(); } catch { /* war nicht offen */ }
     verbindung = null;
-    await mitGrenze(new Promise((ja, nein) => {
-      const a = indexedDB.deleteDatabase(DB_NAME);
-      a.onsuccess = ja;
-      a.onerror = () => nein(a.error);
-    }), 8, 'Löschen').catch((e) => alert(fehlertext(e)));
+    for (const name of [DB_NAME, MENGE_DB]) await loescheDatenbank(name).catch((e) => alert(fehlertext(e)));
     Object.keys(localStorage).filter((k) => k.startsWith(PREFIX)).forEach((k) => localStorage.removeItem(k));
     location.reload();
   });
